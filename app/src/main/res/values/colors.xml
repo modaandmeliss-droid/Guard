@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_bg">#000000</color>
+    <color name="bg_top">#1D1E25</color>
+    <color name="bg_bottom">#0B0C0F</color>
+    <color name="panel">#16171C</color>
+    <color name="pill">#1E1F25</color>
+    <color name="tab_on">#393052</color>
+    <color name="accent">#A78BFA</color>
+    <color name="fab">#2B2D36</color>
+    <color name="muted">#9AA0AE</color>
+    <color name="error">#FF6B6B</color>
+</resources>
