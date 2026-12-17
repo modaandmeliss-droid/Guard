@@ -238,6 +238,8 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
+    </FrameLayout>
+
     <LinearLayout
         android:id="@+id/lock"
         android:layout_width="match_parent"
@@ -321,5 +323,4 @@
             android:textSize="14sp"
             android:visibility="gone" />
     </LinearLayout>
-    </FrameLayout>
 </FrameLayout>

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.admin.DevicePolicyManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.CrossProfileApps
 import android.os.Bundle
@@ -15,35 +16,58 @@ import android.widget.TextView
 import android.widget.Toast
 
 /**
- * Єдина точка входу. В основному профілі створює Guard або одразу відкриває його,
- * а в самому профілі веде просто в сховище.
+ * Єдина точка входу. В основному профілі створює Guard або одразу відкриває його, не показуючи
+ * власного вікна, а в самому профілі веде просто в сховище.
  */
 class SetupActivity : Activity() {
     private var triedOpen = false
+    private var uiShown = false
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(Lang.wrap(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Policy(this).isOwner) {
             startActivity(Intent(this, VaultActivity::class.java))
-            finish()
+            finishAndRemoveTask()
             return
         }
-        setContentView(R.layout.activity_setup)
-        findViewById<View>(R.id.root).fitSystemBars()
+        val ours = targetProfile()
+        if (ours != null) {
+            triedOpen = true
+            if (open(ours)) {
+                finishAndRemoveTask()
+                return
+            }
+        }
+        showSetup()
     }
 
     override fun onResume() {
         super.onResume()
-        if (isFinishing) return
-        val ours = getSystemService(CrossProfileApps::class.java).targetUserProfiles.firstOrNull()
+        if (isFinishing || !uiShown) return
+        val ours = targetProfile()
         if (ours != null && !triedOpen) {
             triedOpen = true
             if (open(ours)) {
-                finish()
+                finishAndRemoveTask()
                 return
             }
         }
         render(ours)
+    }
+
+    private fun targetProfile(): UserHandle? =
+        getSystemService(CrossProfileApps::class.java).targetUserProfiles.firstOrNull()
+
+    private fun showSetup() {
+        window.setBackgroundDrawableResource(R.color.bg_bottom)
+        setContentView(R.layout.activity_setup)
+        findViewById<View>(R.id.root).fitSystemBars()
+        uiShown = true
+        render(targetProfile())
     }
 
     private fun render(ours: UserHandle?) {
@@ -57,7 +81,7 @@ class SetupActivity : Activity() {
             ours != null -> {
                 desc.setText(R.string.setup_ready)
                 action.setText(R.string.setup_open)
-                action.setOnClickListener { open(ours) }
+                action.setOnClickListener { if (open(ours)) finishAndRemoveTask() }
             }
             profiles.size > 1 -> {
                 desc.setText(R.string.setup_foreign)

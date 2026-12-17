@@ -3,7 +3,10 @@ package app.guard
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.ImageDecoder
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -35,6 +38,10 @@ class Look(private val context: Context) {
     var glass: Boolean
         get() = prefs.getBoolean(GLASS, false)
         set(value) = prefs.edit().putBoolean(GLASS, value).apply()
+
+    /** Розмита копія фону на весь екран; з неї «скло» бере те, що лежить за панеллю. */
+    @Volatile
+    var backdrop: Bitmap? = null
 
     val hasWallpaper: Boolean
         get() = wallpaperFile.exists()
@@ -101,6 +108,71 @@ class Look(private val context: Context) {
         false
     }
 
+    fun buildBackdrop(width: Int, height: Int): Bitmap {
+        val w = (width / BACKDROP_SCALE).coerceAtLeast(8)
+        val h = (height / BACKDROP_SCALE).coerceAtLeast(8)
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        background().apply {
+            setBounds(0, 0, w, h)
+            draw(canvas)
+        }
+        if (hasWallpaper) {
+            val options = BitmapFactory.Options().apply { inSampleSize = 8 }
+            BitmapFactory.decodeFile(wallpaperFile.path, options)?.let { source ->
+                val scale = maxOf(w / source.width.toFloat(), h / source.height.toFloat())
+                val cropW = w / scale
+                val cropH = h / scale
+                val left = (source.width - cropW) / 2f
+                val top = (source.height - cropH) / 2f
+                val from = Rect(left.toInt(), top.toInt(), (left + cropW).toInt(), (top + cropH).toInt())
+                canvas.drawBitmap(source, from, Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
+                canvas.drawColor(DIM)
+                source.recycle()
+            }
+        }
+        blur(bitmap, radius = 3, passes = 3)
+        return bitmap
+    }
+
+    private fun blur(bitmap: Bitmap, radius: Int, passes: Int) {
+        val w = bitmap.width
+        val h = bitmap.height
+        val from = IntArray(w * h).also { bitmap.getPixels(it, 0, w, 0, 0, w, h) }
+        val to = IntArray(w * h)
+        repeat(passes) {
+            boxPass(from, to, w, h, radius, horizontal = true)
+            boxPass(to, from, w, h, radius, horizontal = false)
+        }
+        bitmap.setPixels(from, 0, w, 0, 0, w, h)
+    }
+
+    private fun boxPass(src: IntArray, dst: IntArray, w: Int, h: Int, r: Int, horizontal: Boolean) {
+        val lines = if (horizontal) h else w
+        val length = if (horizontal) w else h
+        val size = 2 * r + 1
+        for (line in 0 until lines) {
+            fun at(i: Int) = if (horizontal) line * w + i else i * w + line
+            var red = 0
+            var green = 0
+            var blue = 0
+            for (i in -r..r) {
+                val c = src[at(i.coerceIn(0, length - 1))]
+                red += (c shr 16) and 0xFF
+                green += (c shr 8) and 0xFF
+                blue += c and 0xFF
+            }
+            for (i in 0 until length) {
+                dst[at(i)] = (0xFF shl 24) or ((red / size) shl 16) or ((green / size) shl 8) or (blue / size)
+                val add = src[at((i + r + 1).coerceAtMost(length - 1))]
+                val drop = src[at((i - r).coerceAtLeast(0))]
+                red += ((add shr 16) and 0xFF) - ((drop shr 16) and 0xFF)
+                green += ((add shr 8) and 0xFF) - ((drop shr 8) and 0xFF)
+                blue += (add and 0xFF) - (drop and 0xFF)
+            }
+        }
+    }
+
     fun loadWallpaper(): Bitmap? = if (hasWallpaper) BitmapFactory.decodeFile(wallpaperFile.path) else null
 
     fun clearWallpaper() {
@@ -121,6 +193,8 @@ class Look(private val context: Context) {
         private const val PANEL = "panel"
         private const val GLASS = "glass"
         private const val MAX_SIDE = 1920
+        private const val BACKDROP_SCALE = 12
+        private const val DIM = 0x66000000
 
         private val DEFAULT_TOP = Color.rgb(0x1D, 0x1E, 0x25)
         private val DEFAULT_BOTTOM = Color.rgb(0x0B, 0x0C, 0x0F)

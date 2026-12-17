@@ -46,7 +46,7 @@ object Store {
 
         val safeName = File(name).name
         val target = unique(dir(context, kind), safeName)
-        val input = resolver.openInputStream(uri) ?: throw IOException("Файл недоступний")
+        val input = resolver.openInputStream(uri) ?: throw IOException("File is unavailable")
         try {
             input.use { src ->
                 target.outputStream().buffered().use { dst ->
@@ -56,7 +56,7 @@ object Store {
                         val count = src.read(buffer)
                         if (count < 0) break
                         total += count
-                        if (total > MAX_IMPORT_BYTES) throw IOException("Файл перевищує ліміт 100 МБ")
+                        if (total > MAX_IMPORT_BYTES) throw IOException("File exceeds the 100 MB limit")
                         dst.write(buffer, 0, count)
                     }
                 }

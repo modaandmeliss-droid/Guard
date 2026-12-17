@@ -19,6 +19,12 @@ object FingerprintAuth {
     private const val KEY_ALIAS = "guard_fingerprint_auth_v2"
     private const val OLD_KEY_ALIAS = "guard_fingerprint_auth_v1"
 
+    private fun prefs(context: Context) = context.getSharedPreferences("guard_settings", Context.MODE_PRIVATE)
+
+    fun isEnabled(context: Context): Boolean = prefs(context).getBoolean("biometric", false)
+
+    fun setEnabled(context: Context, on: Boolean) = prefs(context).edit().putBoolean("biometric", on).apply()
+
     fun isAvailable(context: Context): Boolean {
         val manager = context.getSystemService(BiometricManager::class.java) ?: return false
         return manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
@@ -29,6 +35,7 @@ object FingerprintAuth {
         context: Context,
         onSuccess: () -> Unit,
         onFailure: (String) -> Unit,
+        onDismiss: () -> Unit = {},
     ): CancellationSignal? {
         if (!isAvailable(context)) {
             onFailure(context.getString(R.string.bio_unavailable))
@@ -51,7 +58,7 @@ object FingerprintAuth {
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                 val dismissed = errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED ||
                     errorCode == BiometricPrompt.BIOMETRIC_ERROR_CANCELED
-                if (!dismissed) onFailure(errString.toString())
+                if (dismissed) onDismiss() else onFailure(errString.toString())
             }
         }
         return try {

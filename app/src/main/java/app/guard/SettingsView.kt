@@ -28,6 +28,9 @@ class SettingsView(
         fun changePassword()
         fun lockNow()
         fun deleteGuard()
+        fun checkUpdates()
+        fun pickLanguage()
+        fun setBiometric(on: Boolean, done: () -> Unit)
     }
 
     private val density = activity.resources.displayMetrics.density
@@ -89,9 +92,30 @@ class SettingsView(
             },
         )))
 
+        body.addView(section(R.string.sec_language))
+        body.addView(card(listOf(
+            row(activity.getString(R.string.language_title), Lang.name(activity)) { actions.pickLanguage() },
+        )))
+
+        body.addView(section(R.string.sec_updates))
+        body.addView(card(listOf(
+            switchRow(activity.getString(R.string.update_auto), null, Updater.isAuto(activity)) {
+                Updater.setAuto(activity, it)
+            },
+            row(
+                activity.getString(R.string.update_check),
+                activity.getString(R.string.update_current, Updater.current(activity)),
+            ) { actions.checkUpdates() },
+        )))
+
         body.addView(section(R.string.sec_security))
         body.addView(card(listOf(
             row(activity.getString(R.string.menu_password)) { actions.changePassword() },
+            switchRow(
+                activity.getString(R.string.bio_setting_title),
+                activity.getString(R.string.bio_setting_desc),
+                FingerprintAuth.isEnabled(activity),
+            ) { on -> actions.setBiometric(on) { render() } },
             row(activity.getString(R.string.menu_lock)) { actions.lockNow() },
             row(activity.getString(R.string.menu_delete), titleColor = activity.getColor(R.color.error)) { actions.deleteGuard() },
         )))

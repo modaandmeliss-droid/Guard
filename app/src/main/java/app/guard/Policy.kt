@@ -14,6 +14,7 @@ enum class Toggle(val label: Int, val default: Boolean) {
     SCREENSHOTS(R.string.toggle_screenshots, false),
     HIDE_APPS(R.string.toggle_hide_apps, true),
     CLOSE_APPS(R.string.toggle_close_apps, true),
+    MANUAL_RESUME(R.string.toggle_manual_resume, true),
 }
 
 sealed interface AddResult {
@@ -34,14 +35,14 @@ class Policy(private val context: Context) {
     private val prefs = context.getSharedPreferences("guard_settings", Context.MODE_PRIVATE)
 
     fun isOn(toggle: Toggle): Boolean = when (toggle) {
-        Toggle.HIDE_APPS, Toggle.CLOSE_APPS -> prefs.getBoolean(toggle.name, toggle.default)
+        Toggle.HIDE_APPS, Toggle.CLOSE_APPS, Toggle.MANUAL_RESUME -> prefs.getBoolean(toggle.name, toggle.default)
         Toggle.CLIPBOARD -> users.hasUserRestriction(UserManager.DISALLOW_CROSS_PROFILE_COPY_PASTE)
         Toggle.CONTACTS -> dpm.getCrossProfileContactsSearchDisabled(admin)
         Toggle.SCREENSHOTS -> dpm.getScreenCaptureDisabled(admin)
     }
 
     fun set(toggle: Toggle, on: Boolean) {
-        if (toggle == Toggle.HIDE_APPS || toggle == Toggle.CLOSE_APPS) {
+        if (toggle == Toggle.HIDE_APPS || toggle == Toggle.CLOSE_APPS || toggle == Toggle.MANUAL_RESUME) {
             prefs.edit().putBoolean(toggle.name, on).apply()
             if (toggle == Toggle.HIDE_APPS) {
                 if (!on) resumeProtectedApps() else suspendProtectedApps()
@@ -59,7 +60,7 @@ class Policy(private val context: Context) {
                 dpm.setBluetoothContactSharingDisabled(admin, on)
             }
             Toggle.SCREENSHOTS -> dpm.setScreenCaptureDisabled(admin, on)
-            Toggle.HIDE_APPS, Toggle.CLOSE_APPS -> Unit
+            Toggle.HIDE_APPS, Toggle.CLOSE_APPS, Toggle.MANUAL_RESUME -> Unit
         }
     }
 
@@ -140,7 +141,7 @@ class Policy(private val context: Context) {
      * тихо (потрібен власник пристрою), ставимо копію її APK, і система просить підтвердження.
      */
     fun addApp(pkg: String): AddResult {
-        if (!isOwner) return AddResult.Failed("це не профіль Guard")
+        if (!isOwner) return AddResult.Failed("not the Guard profile")
         if (isInProfile(pkg)) return AddResult.Done
 
         val reasons = mutableListOf<String>()

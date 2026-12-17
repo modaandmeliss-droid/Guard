@@ -17,7 +17,8 @@ class InstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> Unit
             else -> {
                 val reason = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
-                Toast.makeText(context, context.getString(R.string.add_failed_reason, reason), Toast.LENGTH_LONG).show()
+                val localized = Lang.wrap(context)
+                Toast.makeText(context, localized.getString(R.string.add_failed_reason, reason), Toast.LENGTH_LONG).show()
             }
         }
     }

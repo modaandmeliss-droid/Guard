@@ -17,7 +17,8 @@ class UninstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> Unit
             else -> {
                 val reason = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
-                Toast.makeText(context, context.getString(R.string.uninstall_failed, reason), Toast.LENGTH_LONG).show()
+                val localized = Lang.wrap(context)
+                Toast.makeText(context, localized.getString(R.string.uninstall_failed, reason), Toast.LENGTH_LONG).show()
             }
         }
     }

@@ -12,6 +12,13 @@ import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.Icon
+import android.text.InputType
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.net.Uri
@@ -27,6 +34,7 @@ import android.text.TextWatcher
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
@@ -82,6 +90,9 @@ class VaultActivity : Activity() {
     private var all: List<Tile> = emptyList()
     private var launchingExternal = false
     private var adding = false
+    private var pendingPackage: String? = null
+    private var indicatorTarget = -1f
+    private var restoreSettings = false
     private val handler = Handler(Looper.getMainLooper())
     private val autoClose = Runnable { policy.closeApps() }
 
@@ -96,16 +107,37 @@ class VaultActivity : Activity() {
         override fun lockNow() {
             hideSettings()
             policy.closeApps()
-            finish()
+            finishAndRemoveTask()
         }
 
         override fun deleteGuard() = confirmDelete()
+        override fun checkUpdates() = checkUpdates(manual = true)
+        override fun pickLanguage() = this@VaultActivity.pickLanguage()
+        override fun setBiometric(on: Boolean, done: () -> Unit) = this@VaultActivity.setBiometric(on, done)
     }
 
     private val packages = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (unlocked && tab == Tab.APPS && !picking) refresh()
         }
+    }
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(Lang.wrap(newBase))
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_UNLOCKED, unlocked)
+        outState.putLong(STATE_LEFT_AT, leftAt)
+        outState.putInt(STATE_TAB, tab.ordinal)
+        outState.putBoolean(STATE_SETTINGS, settingsHost.visibility == View.VISIBLE)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readLaunchRequest(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,6 +148,7 @@ class VaultActivity : Activity() {
         policy.prepareEntry()
 
         findViewById<View>(R.id.content).fitSystemBars()
+        findViewById<View>(R.id.lock).fitSystemBars()
         look = Look(this)
         main = findViewById(R.id.main)
         lock = findViewById(R.id.lock)
@@ -140,6 +173,14 @@ class VaultActivity : Activity() {
         bindLock()
         bindMain()
         applyLook()
+        if (savedInstanceState != null) {
+            unlocked = savedInstanceState.getBoolean(STATE_UNLOCKED)
+            leftAt = savedInstanceState.getLong(STATE_LEFT_AT)
+            tab = Tab.entries[savedInstanceState.getInt(STATE_TAB, tab.ordinal).coerceIn(0, Tab.entries.size - 1)]
+            restoreSettings = unlocked && savedInstanceState.getBoolean(STATE_SETTINGS)
+        } else {
+            readLaunchRequest(intent)
+        }
     }
 
     private fun bindLock() {
@@ -164,6 +205,9 @@ class VaultActivity : Activity() {
         findViewById<View>(R.id.back).setOnClickListener { onBackPressed() }
         findViewById<View>(R.id.search).setOnClickListener { if (searching) closeSearch() else openSearch() }
         findViewById<View>(R.id.menu).setOnClickListener { openSettings() }
+        findViewById<View>(R.id.root).addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (look.glass && (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)) rebuildBackdrop()
+        }
         pill.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
             if (right - left != oldRight - oldLeft) moveIndicator(false)
         }
@@ -188,6 +232,7 @@ class VaultActivity : Activity() {
             policy.suspendProtectedApps()
             refresh()
         }
+        if (unlocked && lock.visibility != View.VISIBLE) launchPending()
     }
 
     override fun onStart() {
@@ -208,6 +253,10 @@ class VaultActivity : Activity() {
             showLock()
         } else if (lock.visibility != View.VISIBLE) {
             showMain()
+        }
+        if (restoreSettings && unlocked && lock.visibility != View.VISIBLE) {
+            restoreSettings = false
+            openSettings()
         }
     }
 
@@ -240,7 +289,7 @@ class VaultActivity : Activity() {
             settingsHost.visibility == View.VISIBLE -> closeSettings()
             searching -> closeSearch()
             picking -> stopPicking()
-            else -> super.onBackPressed()
+            else -> finishAndRemoveTask()
         }
     }
 
@@ -254,7 +303,7 @@ class VaultActivity : Activity() {
         lockTitle.setText(if (create) R.string.lock_create else R.string.lock_enter)
         submitButton.setText(if (create) R.string.lock_save else R.string.lock_open)
         repeatField.visibility = if (create) View.VISIBLE else View.GONE
-        val biometric = !create && FingerprintAuth.isAvailable(this)
+        val biometric = !create && FingerprintAuth.isEnabled(this) && FingerprintAuth.isAvailable(this)
         fingerprintButton.visibility = if (biometric) View.VISIBLE else View.GONE
         forgotButton.visibility = if (create) View.GONE else View.VISIBLE
         passField.text.clear()
@@ -284,9 +333,43 @@ class VaultActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle(R.string.forgot_title)
             .setMessage(R.string.forgot_message)
-            .setPositiveButton(R.string.forgot_confirm) { _, _ -> policy.wipe() }
+            .setPositiveButton(R.string.forgot_continue) { _, _ -> askConfirmWord() }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    /** Другий крок: щоб скинути Guard, треба вручну написати слово підтвердження. */
+    private fun askConfirmWord() {
+        val density = resources.displayMetrics.density
+        val input = EditText(this).apply {
+            hint = getString(R.string.forgot_word)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            isSingleLine = true
+        }
+        val box = FrameLayout(this).apply {
+            val pad = (24 * density).toInt()
+            setPadding(pad, (8 * density).toInt(), pad, 0)
+            addView(input)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.forgot_type_title)
+            .setMessage(R.string.forgot_type_message)
+            .setView(box)
+            .setPositiveButton(R.string.forgot_confirm, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val typed = input.text.toString().trim()
+                if (Lang.confirmWords(this).any { it.equals(typed, ignoreCase = true) }) {
+                    dialog.dismiss()
+                    policy.wipe()
+                } else {
+                    input.error = getString(R.string.forgot_wrong)
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun submit() {
@@ -319,7 +402,7 @@ class VaultActivity : Activity() {
     }
 
     private fun unlock() {
-        policy.resumeProtectedApps()
+        if (!policy.isOn(Toggle.MANUAL_RESUME)) policy.resumeProtectedApps()
         unlocked = true
         changing = false
         leftAt = SystemClock.elapsedRealtime()
@@ -329,6 +412,45 @@ class VaultActivity : Activity() {
         if (settingsHost.visibility != View.VISIBLE) {
             main.alpha = 0f
             main.animate().alpha(1f).setDuration(240).start()
+        }
+        launchPending()
+        if (Updater.dueForAutoCheck(this)) checkUpdates(manual = false)
+    }
+
+    private fun checkUpdates(manual: Boolean) {
+        io.execute {
+            val release = Updater.latest()
+            runOnUiThread {
+                if (!manual && release != null) Updater.markChecked(this)
+                when {
+                    release == null -> if (manual) toast(R.string.update_failed)
+                    !Updater.isNewer(release.version, Updater.current(this)) -> if (manual) toast(R.string.update_latest)
+                    manual || !Updater.isDismissed(this, release.version) -> showUpdate(release)
+                }
+            }
+        }
+    }
+
+    private fun showUpdate(release: Updater.Release) {
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.update_available, release.version))
+            .setMessage(release.notes.trim().take(600).ifEmpty { getString(R.string.update_no_notes) })
+            .setPositiveButton(R.string.update_install) { _, _ -> installUpdate(release) }
+            .setNegativeButton(R.string.update_later) { _, _ -> Updater.dismiss(this, release.version) }
+            .show()
+    }
+
+    private fun installUpdate(release: Updater.Release) {
+        toast(R.string.update_downloading)
+        io.execute {
+            val error = ApkInstaller.fromUrl(this, release.apkUrl)
+            runOnUiThread {
+                if (error == null) {
+                    launchingExternal = true
+                } else {
+                    toast(getString(R.string.update_failed_reason, error))
+                }
+            }
         }
     }
 
@@ -492,23 +614,40 @@ class VaultActivity : Activity() {
     private fun moveIndicator(animate: Boolean) {
         val width = (pill.width - pill.paddingLeft - pill.paddingRight) / Tab.entries.size
         if (width <= 0) return
+        var resized = false
         if (indicator.layoutParams.width != width) {
             indicator.layoutParams = indicator.layoutParams.apply { this.width = width }
+            resized = true
         }
         val target = tab.ordinal * width.toFloat()
-        indicator.animate().cancel()
-        if (animate) {
-            indicator.animate().translationX(target).setDuration(260)
-                .setInterpolator(DecelerateInterpolator(1.6f)).start()
-        } else {
-            indicator.translationX = target
+        when {
+            animate -> {
+                indicatorTarget = target
+                indicator.animate().cancel()
+                indicator.animate().translationX(target).setDuration(340)
+                    .setInterpolator(OvershootInterpolator(0.9f)).start()
+            }
+            // Звичайне оновлення екрана не має переривати рух пілюлі до тієї самої цілі.
+            resized || target != indicatorTarget -> {
+                indicatorTarget = target
+                indicator.animate().cancel()
+                indicator.translationX = target
+            }
         }
     }
 
     private fun applyLook() {
-        findViewById<View>(R.id.root).background = look.background()
-        panelView.background = look.panel()
-        pill.background = look.pill()
+        val root = findViewById<View>(R.id.root)
+        root.background = look.background()
+        if (look.glass) {
+            panelView.background = GlassDrawable(look, panelView, root, look.dp(28f))
+            pill.background = GlassDrawable(look, pill, root, look.dp(32f))
+            rebuildBackdrop()
+        } else {
+            look.backdrop = null
+            panelView.background = look.panel()
+            pill.background = look.pill()
+        }
         indicator.background = look.indicator()
         fab.background = look.accentSurface(20f)
         lock.setBackgroundColor(look.bgBottom)
@@ -521,11 +660,7 @@ class VaultActivity : Activity() {
                         wallpaperView.setImageBitmap(bitmap)
                         wallpaperView.visibility = View.VISIBLE
                         wallpaperDim.visibility = View.VISIBLE
-                        if (Build.VERSION.SDK_INT >= 31) {
-                            wallpaperView.setRenderEffect(
-                                if (look.glass) RenderEffect.createBlurEffect(24f, 24f, Shader.TileMode.CLAMP) else null,
-                            )
-                        }
+                        updateWallpaperBlur()
                     }
                 }
             }
@@ -534,6 +669,77 @@ class VaultActivity : Activity() {
             wallpaperView.visibility = View.GONE
             wallpaperDim.visibility = View.GONE
         }
+    }
+
+    /** Малює розмиту копію фону, з якої «скляні» панелі беруть те, що лежить за ними. */
+    private fun rebuildBackdrop() {
+        val root = findViewById<View>(R.id.root)
+        if (root.width <= 0 || root.height <= 0) return
+        val width = root.width
+        val height = root.height
+        io.execute {
+            val bitmap = look.buildBackdrop(width, height)
+            runOnUiThread {
+                if (look.glass) {
+                    look.backdrop = bitmap
+                    panelView.invalidate()
+                    pill.invalidate()
+                }
+            }
+        }
+    }
+
+    /** У налаштуваннях фон розмивається, щоб текст читався; у головному вікні він чіткий. */
+    private fun updateWallpaperBlur() {
+        if (Build.VERSION.SDK_INT < 31) return
+        val blur = settingsHost.visibility == View.VISIBLE
+        wallpaperView.setRenderEffect(
+            if (blur) RenderEffect.createBlurEffect(28f, 28f, Shader.TileMode.CLAMP) else null,
+        )
+    }
+
+    private fun pickLanguage() {
+        val current = Lang.codes.indexOf(Lang.code(this)).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.language_title)
+            .setSingleChoiceItems(Lang.names.toTypedArray(), current) { dialog, which ->
+                dialog.dismiss()
+                if (which != current) {
+                    Lang.set(this, Lang.codes[which])
+                    recreate()
+                }
+            }
+            .show()
+    }
+
+    private fun setBiometric(on: Boolean, done: () -> Unit) {
+        if (!on) {
+            FingerprintAuth.setEnabled(this, false)
+            FingerprintAuth.resetAfterPassword()
+            done()
+            return
+        }
+        if (!FingerprintAuth.isAvailable(this)) {
+            toast(R.string.bio_unavailable)
+            done()
+            return
+        }
+        FingerprintAuth.authenticate(
+            this,
+            onSuccess = {
+                runOnUiThread {
+                    FingerprintAuth.setEnabled(this, true)
+                    done()
+                }
+            },
+            onFailure = { message ->
+                runOnUiThread {
+                    toast(message)
+                    done()
+                }
+            },
+            onDismiss = { runOnUiThread { done() } },
+        )
     }
 
     private fun openSettings() {
@@ -549,6 +755,7 @@ class VaultActivity : Activity() {
         settingsHost.animate().alpha(1f).translationX(0f).setDuration(260)
             .setInterpolator(DecelerateInterpolator(1.5f)).start()
         main.animate().alpha(0f).setDuration(200).start()
+        updateWallpaperBlur()
     }
 
     private fun closeSettings() {
@@ -565,6 +772,7 @@ class VaultActivity : Activity() {
         settingsView = null
         main.animate().cancel()
         main.alpha = 1f
+        updateWallpaperBlur()
     }
 
     private fun pickWallpaper() {
@@ -612,13 +820,55 @@ class VaultActivity : Activity() {
         }
     }
 
-    private fun launch(tile: AppTile) {
+    private fun launch(tile: AppTile) = launch(tile.component, tile.pkg)
+
+    /** Запит на відкриття програми з ярлика на робочому столі: виконується після введення пароля. */
+    private fun readLaunchRequest(intent: Intent?) {
+        if (intent?.action != ACTION_LAUNCH) return
+        pendingPackage = intent.getStringExtra(EXTRA_PACKAGE)
+        intent.removeExtra(EXTRA_PACKAGE)
+    }
+
+    private fun launchPending() {
+        val pkg = pendingPackage ?: return
+        pendingPackage = null
+        val component = packageManager.getLaunchIntentForPackage(pkg)?.component
+        if (component != null) launch(component, pkg)
+    }
+
+    private fun pinShortcut(tile: AppTile) {
+        val manager = getSystemService(ShortcutManager::class.java)
+        if (manager == null || !manager.isRequestPinShortcutSupported) {
+            toast(R.string.pin_unsupported)
+            return
+        }
+        val open = Intent(this, VaultActivity::class.java)
+            .setAction(ACTION_LAUNCH)
+            .putExtra(EXTRA_PACKAGE, tile.pkg)
+        val info = ShortcutInfo.Builder(this, "app_${tile.pkg}")
+            .setShortLabel(tile.label)
+            .setIcon(Icon.createWithBitmap(tile.icon.toBitmap()))
+            .setIntent(open)
+            .build()
+        manager.requestPinShortcut(info, null)
+    }
+
+    private fun Drawable.toBitmap(): Bitmap {
+        val size = (resources.displayMetrics.density * 96).toInt()
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        setBounds(0, 0, size, size)
+        draw(canvas)
+        return bitmap
+    }
+
+    private fun launch(component: ComponentName, pkg: String) {
         val intent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER)
-            .setComponent(tile.component)
+            .setComponent(component)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
-            policy.resumePackage(tile.pkg)
+            policy.resumePackage(pkg)
             launchingExternal = true
             startActivity(intent)
         } catch (e: RuntimeException) {
@@ -648,12 +898,16 @@ class VaultActivity : Activity() {
         when (tile) {
             is AppTile -> AlertDialog.Builder(this)
                 .setTitle(tile.label)
-                .setItems(arrayOf(getString(R.string.app_info), getString(R.string.remove))) { _, which ->
-                    if (which == 0) {
-                        val uri = Uri.fromParts("package", tile.pkg, null)
-                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri))
-                    } else {
-                        uninstall(tile.pkg)
+                .setItems(
+                    arrayOf(getString(R.string.app_info), getString(R.string.pin_shortcut), getString(R.string.remove)),
+                ) { _, which ->
+                    when (which) {
+                        0 -> {
+                            val uri = Uri.fromParts("package", tile.pkg, null)
+                            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri))
+                        }
+                        1 -> pinShortcut(tile)
+                        else -> uninstall(tile.pkg)
                     }
                 }
                 .show()
@@ -761,7 +1015,13 @@ class VaultActivity : Activity() {
     private companion object {
         const val REQ_FILES = 1
         const val REQ_WALLPAPER = 2
+        const val ACTION_LAUNCH = "app.guard.action.LAUNCH"
+        const val EXTRA_PACKAGE = "package"
+        const val STATE_UNLOCKED = "unlocked"
+        const val STATE_LEFT_AT = "left_at"
+        const val STATE_TAB = "tab"
+        const val STATE_SETTINGS = "settings"
         const val LOCK_DELAY_MS = 60_000L
-        const val MIN_PASSWORD = 8
+        const val MIN_PASSWORD = 4
     }
 }
