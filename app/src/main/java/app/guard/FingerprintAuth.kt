@@ -25,6 +25,11 @@ object FingerprintAuth {
 
     fun setEnabled(context: Context, on: Boolean) = prefs(context).edit().putBoolean("biometric", on).apply()
 
+    fun status(context: Context): Int {
+        val manager = context.getSystemService(BiometricManager::class.java) ?: return BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE
+        return manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+    }
+
     fun isAvailable(context: Context): Boolean {
         val manager = context.getSystemService(BiometricManager::class.java) ?: return false
         return manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==

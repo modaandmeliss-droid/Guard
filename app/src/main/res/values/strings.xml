@@ -31,6 +31,7 @@
     <string name="err_short">At least 4 characters</string>
     <string name="fingerprint_login">Sign in with fingerprint</string>
     <string name="bio_unavailable">Fingerprint is unavailable or not set up</string>
+    <string name="bio_unavailable_code">Fingerprint is unavailable or not set up (code %d)</string>
     <string name="bio_changed">Fingerprints changed. Sign in with your password</string>
     <string name="bio_failed">Couldn\'t start the fingerprint check</string>
     <string name="bio_use_password">Use password</string>

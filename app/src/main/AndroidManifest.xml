@@ -34,6 +34,17 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".BiometricActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.Guard.Launch">
+            <intent-filter>
+                <action android:name="app.guard.action.BIOMETRIC" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".OpenActivity"
             android:enabled="false"
             android:exported="true"

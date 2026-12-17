@@ -80,6 +80,12 @@ class Policy(private val context: Context) {
             dpm.addCrossProfileIntentFilter(admin, filter, DevicePolicyManager.FLAG_PARENT_CAN_ACCESS_MANAGED)
             setComponentEnabled(OpenActivity::class.java, true)
         }
+        // Біометрію перевіряє основний профіль: тут її екран вимкнено, а запит пересилається туди.
+        runCatching {
+            val bio = IntentFilter(BiometricActivity.ACTION).apply { addCategory(Intent.CATEGORY_DEFAULT) }
+            dpm.addCrossProfileIntentFilter(admin, bio, DevicePolicyManager.FLAG_MANAGED_CAN_ACCESS_PARENT)
+            setComponentEnabled(BiometricActivity::class.java, false)
+        }
     }
 
     /** Викликається лише коли вхід з основного профілю вже спрацював. */

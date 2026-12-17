@@ -93,6 +93,13 @@ class VaultActivity : Activity() {
     private var pendingPackage: String? = null
     private var indicatorTarget = -1f
     private var restoreSettings = false
+    private var bio: BioRequest? = null
+
+    private class BioRequest(
+        val onSuccess: () -> Unit,
+        val onFailure: (String) -> Unit,
+        val onDismiss: () -> Unit,
+    )
     private val handler = Handler(Looper.getMainLooper())
     private val autoClose = Runnable { policy.closeApps() }
 
@@ -248,7 +255,9 @@ class VaultActivity : Activity() {
             registerReceiver(packages, filter)
         }
 
-        if (!unlocked || SystemClock.elapsedRealtime() - leftAt > LOCK_DELAY_MS) {
+        if (bio != null) {
+            // Чекаємо відповіді від перевірки відбитка, екран не чіпаємо.
+        } else if (!unlocked || SystemClock.elapsedRealtime() - leftAt > LOCK_DELAY_MS) {
             unlocked = false
             showLock()
         } else if (lock.visibility != View.VISIBLE) {
@@ -303,7 +312,7 @@ class VaultActivity : Activity() {
         lockTitle.setText(if (create) R.string.lock_create else R.string.lock_enter)
         submitButton.setText(if (create) R.string.lock_save else R.string.lock_open)
         repeatField.visibility = if (create) View.VISIBLE else View.GONE
-        val biometric = !create && FingerprintAuth.isEnabled(this) && FingerprintAuth.isAvailable(this)
+        val biometric = !create && FingerprintAuth.isEnabled(this)
         fingerprintButton.visibility = if (biometric) View.VISIBLE else View.GONE
         forgotButton.visibility = if (create) View.GONE else View.VISIBLE
         passField.text.clear()
@@ -323,10 +332,37 @@ class VaultActivity : Activity() {
 
     private fun startFingerprint() {
         errorView.text = ""
-        fingerprintCancellation?.cancel()
-        fingerprintCancellation = FingerprintAuth.authenticate(this, { runOnUiThread { unlock() } }, { message ->
-            runOnUiThread { errorView.text = message }
-        })
+        authenticateBiometric(
+            onSuccess = { unlock() },
+            onFailure = { message -> errorView.text = message },
+            onDismiss = {},
+        )
+    }
+
+    /**
+     * Якщо профіль бачить відбитки сам, перевіряємо тут. Інакше (зазвичай так і є) просимо про це
+     * основний профіль, а відповідь повертається в onActivityResult.
+     */
+    private fun authenticateBiometric(onSuccess: () -> Unit, onFailure: (String) -> Unit, onDismiss: () -> Unit) {
+        if (FingerprintAuth.isAvailable(this)) {
+            fingerprintCancellation?.cancel()
+            fingerprintCancellation = FingerprintAuth.authenticate(
+                this,
+                onSuccess = { runOnUiThread { onSuccess() } },
+                onFailure = { message -> runOnUiThread { onFailure(message) } },
+                onDismiss = { runOnUiThread { onDismiss() } },
+            )
+            return
+        }
+        bio = BioRequest(onSuccess, onFailure, onDismiss)
+        launchingExternal = true
+        try {
+            startActivityForResult(Intent(BiometricActivity.ACTION), REQ_BIOMETRIC)
+        } catch (e: ActivityNotFoundException) {
+            bio = null
+            launchingExternal = false
+            onFailure(getString(R.string.bio_unavailable))
+        }
     }
 
     private fun confirmForgot() {
@@ -719,26 +755,16 @@ class VaultActivity : Activity() {
             done()
             return
         }
-        if (!FingerprintAuth.isAvailable(this)) {
-            toast(R.string.bio_unavailable)
-            done()
-            return
-        }
-        FingerprintAuth.authenticate(
-            this,
+        authenticateBiometric(
             onSuccess = {
-                runOnUiThread {
-                    FingerprintAuth.setEnabled(this, true)
-                    done()
-                }
+                FingerprintAuth.setEnabled(this, true)
+                done()
             },
             onFailure = { message ->
-                runOnUiThread {
-                    toast(message)
-                    done()
-                }
+                toast(message)
+                done()
             },
-            onDismiss = { runOnUiThread { done() } },
+            onDismiss = done,
         )
     }
 
@@ -944,6 +970,19 @@ class VaultActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_BIOMETRIC) {
+            val request = bio
+            bio = null
+            when (resultCode) {
+                RESULT_OK -> request?.onSuccess?.invoke()
+                RESULT_FIRST_USER -> {
+                    val code = data?.getIntExtra(BiometricActivity.EXTRA_STATUS, 0) ?: 0
+                    request?.onFailure?.invoke(getString(R.string.bio_unavailable_code, code))
+                }
+                else -> request?.onDismiss?.invoke()
+            }
+            return
+        }
         if (resultCode != RESULT_OK || data == null) return
         when (requestCode) {
             REQ_FILES -> importFiles(data)
@@ -1015,6 +1054,7 @@ class VaultActivity : Activity() {
     private companion object {
         const val REQ_FILES = 1
         const val REQ_WALLPAPER = 2
+        const val REQ_BIOMETRIC = 3
         const val ACTION_LAUNCH = "app.guard.action.LAUNCH"
         const val EXTRA_PACKAGE = "package"
         const val STATE_UNLOCKED = "unlocked"

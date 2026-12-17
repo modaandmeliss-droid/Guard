@@ -31,6 +31,7 @@
     <string name="err_short">Мінімум 4 символи</string>
     <string name="fingerprint_login">Увійти за відбитком пальця</string>
     <string name="bio_unavailable">Відбиток пальця недоступний або не налаштований</string>
+    <string name="bio_unavailable_code">Відбиток пальця недоступний або не налаштований (код %d)</string>
     <string name="bio_changed">Відбитки змінено. Увійди за паролем</string>
     <string name="bio_failed">Не вдалося запустити перевірку відбитка</string>
     <string name="bio_use_password">Ввести пароль</string>

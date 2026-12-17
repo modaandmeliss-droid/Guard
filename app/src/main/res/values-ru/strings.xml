@@ -31,6 +31,7 @@
     <string name="err_short">Минимум 4 символа</string>
     <string name="fingerprint_login">Войти по отпечатку пальца</string>
     <string name="bio_unavailable">Отпечаток пальца недоступен или не настроен</string>
+    <string name="bio_unavailable_code">Отпечаток пальца недоступен или не настроен (код %d)</string>
     <string name="bio_changed">Отпечатки изменены. Войди по паролю</string>
     <string name="bio_failed">Не удалось запустить проверку отпечатка</string>
     <string name="bio_use_password">Ввести пароль</string>
