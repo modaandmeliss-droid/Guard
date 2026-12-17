@@ -31,14 +31,14 @@ class SetupActivity : Activity() {
         super.onCreate(savedInstanceState)
         if (Policy(this).isOwner) {
             startActivity(Intent(this, VaultActivity::class.java))
-            finishAndRemoveTask()
+            finish()
             return
         }
         val ours = targetProfile()
         if (ours != null) {
             triedOpen = true
             if (open(ours)) {
-                finishAndRemoveTask()
+                finish()
                 return
             }
         }
@@ -52,7 +52,7 @@ class SetupActivity : Activity() {
         if (ours != null && !triedOpen) {
             triedOpen = true
             if (open(ours)) {
-                finishAndRemoveTask()
+                finish()
                 return
             }
         }
@@ -81,7 +81,7 @@ class SetupActivity : Activity() {
             ours != null -> {
                 desc.setText(R.string.setup_ready)
                 action.setText(R.string.setup_open)
-                action.setOnClickListener { if (open(ours)) finishAndRemoveTask() }
+                action.setOnClickListener { if (open(ours)) finish() }
             }
             profiles.size > 1 -> {
                 desc.setText(R.string.setup_foreign)

@@ -17,6 +17,7 @@
 
         <activity
             android:name=".SetupActivity"
+            android:autoRemoveFromRecents="true"
             android:exported="true"
             android:theme="@style/Theme.Guard.Launch">
             <intent-filter>
